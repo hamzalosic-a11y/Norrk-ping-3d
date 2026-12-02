@@ -363,7 +363,7 @@ for(let x=-195;x<190;x+=18){
   for(const o of oldObjects){ if(!o.isLight) o.visible=false; }
   // The old generated map used fictional coordinates; start the player at the real city centre.
   P.x=0; P.z=0;
-  const MAP={lat:58.5877,lon:16.1924,zoom:15,scale:.082};
+  const MAP={lat:58.5877,lon:16.1924,zoom:13,scale:.082};
   const rad=Math.PI/180, n=2**MAP.zoom;
   const tx=(MAP.lon+180)/360*n;
   const latRad=MAP.lat*rad;
@@ -390,7 +390,7 @@ for(let x=-195;x<190;x+=18){
   S.add(ground);
   Promise.all(tilePromises).then(()=>{groundTex.needsUpdate=true});
   const attribution=document.createElement('div');
-  attribution.textContent='Kartdata © OpenStreetMap-bidragsgivare';
+  attribution.innerHTML='Kartdata © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" style="color:#245b8f">OpenStreetMap-bidragsgivare</a> · ODbL';
   attribution.style.cssText='position:fixed;right:7px;bottom:5px;z-index:5;padding:3px 6px;border-radius:4px;background:#fffD;color:#333;font:11px system-ui;pointer-events:none';
   document.body.appendChild(attribution);
   const project=(lat,lon)=>{
