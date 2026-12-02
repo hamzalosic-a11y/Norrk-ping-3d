@@ -24,6 +24,10 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
 <script>
 const C=document.getElementById('c'),HUD=document.getElementById('hud'),TO=document.getElementById('toast'),MN=document.getElementById('menu'),BX=document.getElementById('box');
 let P,G,K={},T=0,paused=false,cd=0,tt;
+const SAVE_KEY='norrkoping3d_save_v2';
+let gameOver=false;
+function saveGame(){try{if(!P)return;localStorage.setItem(SAVE_KEY,JSON.stringify({version:2,player:P,yaw:typeof yaw==='number'?yaw:0,pit:typeof pit==='number'?pit:.45,savedAt:Date.now()}));}catch(e){}}
+function loadGame(){try{const d=JSON.parse(localStorage.getItem(SAVE_KEY)||'null');if(!d||d.version!==2||!d.player||typeof d.player.x!=='number'||typeof d.player.z!=='number')return false;P=Object.assign(P,d.player);if(typeof yaw==='number'&&Number.isFinite(d.yaw))yaw=d.yaw;if(typeof pit==='number'&&Number.isFinite(d.pit))pit=Math.max(.15,Math.min(1.1,d.pit));return true;}catch(e){return false;}}
 const hr=()=>Math.floor(P.min/60)%24;
 function init(){P={x:22,z:52,hp:100,en:100,hu:80,mo:200,kn:0,fi:10,sk:5,gp:null,gl:0,gd:0,up:null,ul:0,deg:null,club:null,job:null,day:1,min:7*60,kills:0,w:0};G=[]}
 function say(t){TO.textContent=t;TO.style.opacity=1;clearTimeout(tt);tt=setTimeout(()=>TO.style.opacity=0,2600)}
@@ -71,8 +75,8 @@ const MAT_CACHE=new Map(), BOX_GEO=new Map(), PLANE_GEO=new Map();
 const mat=c=>{const k=String(c);if(!MAT_CACHE.has(k))MAT_CACHE.set(k,new THREE.MeshStandardMaterial({color:c,roughness:.86,metalness:.02}));return MAT_CACHE.get(k)};
 const boxGeo=(w,h,d)=>{const k=w+','+h+','+d;if(!BOX_GEO.has(k))BOX_GEO.set(k,new THREE.BoxGeometry(w,h,d));return BOX_GEO.get(k)};
 const planeGeo=(w,d)=>{const k=w+','+d;if(!PLANE_GEO.has(k))PLANE_GEO.set(k,new THREE.PlaneGeometry(w,d));return PLANE_GEO.get(k)};
-function box(x,z,w,d,h,c,y=0){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat(c));m.position.set(x,y+h/2,z);S.add(m);return m}
-function plane(x,z,w,d,c,y){const m=new THREE.Mesh(new THREE.PlaneGeometry(w,d),mat(c));m.rotation.x=-Math.PI/2;m.position.set(x,y,z);S.add(m)}
+function box(x,z,w,d,h,c,y=0){const m=new THREE.Mesh(boxGeo(w,h,d),mat(c));m.position.set(x,y+h/2,z);S.add(m);return m}
+function plane(x,z,w,d,c,y){const m=new THREE.Mesh(planeGeo(w,d),mat(c));m.rotation.x=-Math.PI/2;m.position.set(x,y,z);S.add(m)}
 function label(n,x,y,z,sc=1){const c=document.createElement('canvas');c.width=512;c.height=96;const g=c.getContext('2d');g.fillStyle='#000a';g.fillRect(0,0,512,96);g.fillStyle='#fff';g.font='bold 32px sans-serif';g.textAlign='center';g.fillText(n,256,62);const s=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c)}));s.position.set(x,y,z);s.scale.set(18*sc,3.4*sc,1);S.add(s)}
 const RP=[[-200,-30],[-120,-20],[-60,-8],[0,0],[50,-12],[100,-35],[150,-55],[200,-60]];
 function rz(x){for(let i=1;i<8;i++)if(x<=RP[i][0]){const a=RP[i-1],b=RP[i];return a[1]+(b[1]-a[1])*(x-a[0])/(b[0]-a[0])}return -60}
@@ -352,21 +356,23 @@ for(let x=-195;x<190;x+=18){
 }
 
 const pr=document.createElement('div');pr.style.cssText='position:fixed;bottom:90px;left:50%;transform:translateX(-50%);background:#000a;color:#f2b705;padding:6px 14px;border-radius:8px;font-weight:bold;display:none;pointer-events:none';document.body.appendChild(pr);
-const _i=init;init=function(){G&&G.forEach(g=>S.remove(g.m));_i();yaw=0};
+const _i=init;
+function resetGame(){G&&G.forEach(g=>S.remove(g.m));_i();yaw=0;pit=.45;gameOver=false;try{localStorage.removeItem(SAVE_KEY)}catch(e){};say('Ny spelomgång startad!')}
+init=function(){G&&G.forEach(g=>S.remove(g.m));_i();yaw=0;pit=.45;gameOver=false;if(loadGame())say('Din sparade spelomgång har laddats!')};
 const nav=()=>P.z>88,night=()=>{const h=hr();return h>=22||h<6};
 function near(){for(const b of BI){const dx=Math.max(b.x-b.w/2-P.x,0,P.x-b.x-b.w/2),dz=Math.max(b.z-b.d/2-P.z,0,P.z-b.z-b.d/2);if(Math.hypot(dx,dz)<4)return{n:b.n,f:()=>I[b.t]()}}
 for(const n of NP)if(Math.hypot(n.x-P.x,n.z-P.z)<3)return{n:'Prata med Norrköpingsbo',f:()=>{const g=Math.random()<.2;M('Norrköpingsbo','“'+DL[Math.floor(Math.random()*DL.length)]+'”',[g?['Tack för tipset! (+20 kr)',()=>P.mo+=20]:['Hej då',ok]])}}}
 function act(){if(paused)return;const n=near();n?n.f():say('Inget att göra här')}
-onkeydown=e=>{K[e.key]=1;K[e.key.toLowerCase()]=1;if(e.key==' ')e.preventDefault();if(e.key=='e'||e.key=='E')act();if(e.key=='i'&&!paused)status()};
+onkeydown=e=>{K[e.key]=1;K[e.key.toLowerCase()]=1;if(e.key===' '||e.key==='Escape')e.preventDefault();if(e.key==='Escape'&&!paused){M('Pausad','Spelet är pausat. Dina framsteg sparas automatiskt.',[['▶ Fortsätt',ok],['💾 Spara nu',()=>{saveGame();say('Spelet är sparat!')}],['Börja om',resetGame]]);return}if(e.key=='e'||e.key=='E')act();if(e.key=='i'&&!paused)status()};
 onkeyup=e=>{K[e.key]=0;K[e.key.toLowerCase()]=0};
 document.querySelectorAll('[data-k]').forEach(b=>{const k=b.dataset.k;b.onpointerdown=e=>{e.preventDefault();K[k]=1;if(k=='e')act()};b.onpointerup=b.onpointerleave=()=>K[k]=0});
-function over(m){M('💀 Game over','Du klarade '+P.day+' dagar i Norrköping. '+m,[['Börja om',init]])}
+function over(m){if(gameOver)return;gameOver=true;saveGame();M('💀 Game over','Du klarade '+P.day+' dagar i Norrköping. '+m,[['Börja om',resetGame]])}
 function spawn(){const tg=nav()?6:night()?3:1;if(G.length>=tg)return;for(let i=0;i<10;i++){const a=Math.random()*6.28,d=35+Math.random()*20,x=P.x+Math.cos(a)*d,z=P.z+Math.sin(a)*d;if(!blocked(x,z,1)){G.push({m:person(0x8b1a1a,0xc9a07a),x,z,hp:3,c:0});return}}}
 function upd(){T++;const sp=(K.Shift&&P.en>5)?.28:.15,dx=Math.sin(yaw),dz=Math.cos(yaw),f=(K.w||K.ArrowUp?1:0)-(K.s||K.ArrowDown?1:0),s=(K.d||K.ArrowRight?1:0)-(K.a||K.ArrowLeft?1:0);if(K.z)yaw+=.03;if(K.x)yaw-=.03;
 let mx=dx*f-dz*s,mz=dz*f+dx*s;const l=Math.hypot(mx,mz);if(l){mx=mx/l*sp;mz=mz/l*sp;if(!blocked(P.x+mx,P.z,.7))P.x+=mx;if(!blocked(P.x,P.z+mz,.7))P.z+=mz;pm.rotation.y=Math.atan2(mx,mz);if(sp>.15)P.en-=.05}
 pm.position.set(P.x,l?Math.abs(Math.sin(T*.3))*.2:0,P.z);
-P.min+=1/15;P.hu-=.003;P.en=Math.min(100,P.en+.004);if(P.hu<=0){P.hu=0;P.hp-=.02}if(P.min>=1440){P.min-=1440;P.day++}
-if(T%120==0)spawn();cd--;hitcd--;
+P.min+=1/15;P.hu-=.003;P.en=Math.max(0,Math.min(100,P.en+.004));if(P.hu<=0){P.hu=0;P.hp-=.02}if(P.min>=1440){P.min-=1440;P.day++}
+if(T%120==0)spawn();if(T%300===0)saveGame();cd--;hitcd--;
 if(K[' ']&&cd<=0){cd=20;pm.rotation.x=.4;setTimeout(()=>pm.rotation.x=0,120);for(const g of G)if(Math.hypot(g.x-P.x,g.z-P.z)<3.4){g.hp-=1+Math.floor(P.fi/25);g.x+=(g.x-P.x);g.z+=(g.z-P.z)}}
 for(let i=G.length-1;i>=0;i--){const g=G[i],d=Math.hypot(P.x-g.x,P.z-g.z);if(g.hp<=0||d>110){if(g.hp<=0){const m=10+Math.floor(Math.random()*20);P.mo+=m;P.kills++;say('Du slog ner en gängmedlem! +'+m+' kr')}S.remove(g.m);G.splice(i,1);continue}
 const ch=d<(nav()?45:30);const vx=ch?(P.x-g.x)/d*.08:Math.cos(T/50+i)*.02,vz=ch?(P.z-g.z)/d*.08:Math.sin(T/60+i)*.02;if(!blocked(g.x+vx,g.z,.7))g.x+=vx;if(!blocked(g.x,g.z+vz,.7))g.z+=vz;g.m.position.set(g.x,0,g.z);g.m.rotation.y=Math.atan2(P.x-g.x,P.z-g.z);g.c--;
@@ -379,7 +385,8 @@ function draw(){const t=P.min/60,fd=t>=6&&t<=20?Math.sin((t-6)/14*Math.PI):0,f=.
 const dx=Math.sin(yaw),dz=Math.cos(yaw),d=13;CAM.position.set(P.x-dx*d*Math.cos(pit),2+d*Math.sin(pit),P.z-dz*d*Math.cos(pit));CAM.lookAt(P.x,2,P.z);R.render(S,CAM);
 const n=near();pr.style.display=n&&!paused?'block':'none';if(n)pr.textContent='E: '+n.n;
 if(T%8==0){const m=Math.floor(P.min%60);HUD.innerHTML='❤ '+Math.ceil(P.hp)+' ⚡ '+Math.floor(P.en)+' 🍔 '+Math.floor(P.hu)+' 💰 '+P.mo+' kr &nbsp;🕒 '+String(hr()).padStart(2,'0')+':'+String(m).padStart(2,'0')+' Dag '+P.day+' 📍'+area()+'<br>📚 '+P.kn+' 💪 '+P.fi+' ⚽ '+P.sk+' &nbsp;'+(P.job||'arbetslös')+(P.club?' | '+P.club:'')+' <small>(WASD, dra=kamera, Shift=sprint, Space=slå, E=interagera, I=status)</small>'}}
-let frameNo=0;function loop(){requestAnimationFrame(loop);if(!paused)upd();if((frameNo++&1)===0)draw()}
+let frameNo=0;window.addEventListener('pagehide',saveGame);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')saveGame()});
+function loop(){requestAnimationFrame(loop);if(!paused)upd();if((frameNo++&1)===0)draw()}
 init();M('🏙️ Norrköping 3D','Utforska staden i 3D: gå i skolan, plugga på Campus, spela fotboll, jobba och träna. Prata med Norrköpingsbor, akta dig för bilar och gäng – särskilt i Navestad och på natten!',[['Börja spela',()=>say('Gå till byggnader och tryck E')]]);loop();
 
 </script></body></html>
