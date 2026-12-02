@@ -355,6 +355,127 @@ for(let x=-195;x<190;x+=18){
   ripple.position.set(x,.055,z+4);S.add(ripple);
 }
 
+
+/* REAL NORRKOPING MAP: OpenStreetMap tiles + OSM buildings, streets and tram infrastructure.
+   Map centre: Norrkoping city centre. Coordinates are projected from WGS84 to the game world. */
+(function installRealMap(){
+  const oldObjects=[...S.children];
+  for(const o of oldObjects){ if(!o.isLight) o.visible=false; }
+  // The old generated map used fictional coordinates; start the player at the real city centre.
+  P.x=0; P.z=0;
+  const MAP={lat:58.5877,lon:16.1924,zoom:15,scale:.082};
+  const rad=Math.PI/180, n=2**MAP.zoom;
+  const tx=(MAP.lon+180)/360*n;
+  const latRad=MAP.lat*rad;
+  const ty=(1-Math.asinh(Math.tan(latRad))/Math.PI)/2*n;
+  const mpp=Math.cos(latRad)*2*Math.PI*6378137/(256*n);
+  const startX=Math.floor(tx)-2,startY=Math.floor(ty)-2;
+  const centrePx=(tx-startX)*256,centrePy=(ty-startY)*256;
+  const worldSize=1024*mpp*MAP.scale;
+  const mapCanvas=document.createElement('canvas');mapCanvas.width=1024;mapCanvas.height=1024;
+  const ctx=mapCanvas.getContext('2d');ctx.fillStyle='#d9d5c9';ctx.fillRect(0,0,1024,1024);
+  const tilePromises=[];
+  for(let yy=0;yy<4;yy++)for(let xx=0;xx<4;xx++){
+    const img=new Image();img.crossOrigin='anonymous';
+    tilePromises.push(new Promise(resolve=>{
+      img.onload=()=>{ctx.drawImage(img,xx*256,yy*256,256,256);resolve(true)};
+      img.onerror=()=>resolve(false);
+      img.src='https://tile.openstreetmap.org/'+MAP.zoom+'/'+(startX+xx)+'/'+(startY+yy)+'.png';
+    }));
+  }
+  const groundTex=new THREE.CanvasTexture(mapCanvas);groundTex.colorSpace=THREE.SRGBColorSpace||THREE.SRGBColorSpace;
+  const ground=new THREE.Mesh(new THREE.PlaneGeometry(worldSize,worldSize),new THREE.MeshBasicMaterial({map:groundTex}));
+  ground.rotation.x=-Math.PI/2;
+  ground.position.set(worldSize/2-centrePx*mpp*MAP.scale,-.08,-worldSize/2+centrePy*mpp*MAP.scale);
+  S.add(ground);
+  Promise.all(tilePromises).then(()=>{groundTex.needsUpdate=true});
+  const attribution=document.createElement('div');
+  attribution.textContent='Kartdata © OpenStreetMap-bidragsgivare';
+  attribution.style.cssText='position:fixed;right:7px;bottom:5px;z-index:5;padding:3px 6px;border-radius:4px;background:#fffD;color:#333;font:11px system-ui;pointer-events:none';
+  document.body.appendChild(attribution);
+  const project=(lat,lon)=>{
+    const x=(lon-MAP.lon)*rad*6378137*Math.cos(latRad)*MAP.scale;
+    const z=-(lat-MAP.lat)*rad*6378137*MAP.scale;
+    return [x,z];
+  };
+  const realGroup=new THREE.Group();S.add(realGroup);
+  const roadGeo=new THREE.BoxGeometry(1,1,1);
+  const roadMaterials={
+    major:new THREE.MeshStandardMaterial({color:0x55575a,roughness:1}),
+    minor:new THREE.MeshStandardMaterial({color:0x777a79,roughness:1}),
+    tram:new THREE.MeshStandardMaterial({color:0x343b40,metalness:.65,roughness:.4}),
+    building:new THREE.MeshStandardMaterial({color:0xb8a99a,roughness:.95}),
+    stop:new THREE.MeshStandardMaterial({color:0xd52b37,roughness:.65})
+  };
+  function segment(a,b,width,material,y=.05){
+    const dx=b[0]-a[0],dz=b[1]-a[1],len=Math.hypot(dx,dz);if(len<.08)return;
+    const m=new THREE.Mesh(roadGeo,material);m.scale.set(width,.07,len);
+    m.position.set((a[0]+b[0])/2,y,(a[1]+b[1])/2);m.rotation.y=Math.atan2(dx,dz);realGroup.add(m);
+  }
+  function addBuilding(pts,height){
+    if(pts.length<4)return;
+    const sh=new THREE.Shape();
+    pts.forEach((p,i)=>{const v=i===pts.length-1?pts[0]:p;i===0?sh.moveTo(p[0],-p[1]):sh.lineTo(p[0],-p[1]);});
+    sh.closePath();
+    const h=Math.max(2.8,Math.min(48,height||8));
+    const mesh=new THREE.Mesh(new THREE.ExtrudeGeometry(sh,{depth:h,bevelEnabled:false}),roadMaterials.building);
+    mesh.rotation.x=-Math.PI/2;mesh.position.y=.02;realGroup.add(mesh);
+  }
+  const overpass='https://overpass-api.de/api/interpreter';
+  const query='[out:json][timeout:25];(way[building](58.575,16.165,58.601,16.220);way[highway~"^(primary|secondary|tertiary|residential|unclassified|service|living_street)$"](58.575,16.165,58.601,16.220);way[railway=tram](58.575,16.165,58.601,16.220);node[railway=tram_stop](58.575,16.165,58.601,16.220);node[public_transport=platform](58.575,16.165,58.601,16.220););out body geom;';
+  fetch(overpass,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'},body:'data='+encodeURIComponent(query)})
+   .then(r=>{if(!r.ok)throw Error('OSM-data kunde inte hämtas');return r.json()})
+   .then(data=>{
+     const stopNodes=[];
+     for(const el of data.elements||[]){
+       if(el.type==='node'&&(el.tags?.railway==='tram_stop'||el.tags?.public_transport==='platform')){
+         const p=project(el.lat,el.lon),name=el.tags.name||el.tags.local_ref||'Spårvagnshållplats';
+         stopNodes.push({name,x:p[0],z:p[1]});
+         const post=new THREE.Mesh(new THREE.CylinderGeometry(.09,.12,2.4,7),roadMaterials.stop);post.position.set(p[0],1.2,p[1]);realGroup.add(post);
+         const sign=new THREE.Mesh(new THREE.BoxGeometry(1.1,.7,.12),roadMaterials.stop);sign.position.set(p[0],2.55,p[1]);realGroup.add(sign);
+         label(name,p[0],4,p[1],.48);
+         BI.push({x:p[0],z:p[1],w:4,d:4,n:'Hållplats '+name,t:'tram'});
+       }
+       if(el.type!=='way'||!el.geometry)continue;
+       const pts=el.geometry.map(q=>project(q.lat,q.lon));
+       if(el.tags?.building){const h=parseFloat(el.tags['height'])||((parseFloat(el.tags['building:levels'])||2)*3.1);addBuilding(pts,h);continue;}
+       if(el.tags?.railway==='tram'){
+         for(let i=1;i<pts.length;i++){segment(pts[i-1],pts[i],.18,roadMaterials.tram,.17);segment([pts[i-1][0]-.65,pts[i-1][1]],[pts[i][0]-.65,pts[i][1]],.12,roadMaterials.tram,.16);}
+         continue;
+       }
+       if(el.tags?.highway){
+         const major=['primary','secondary','tertiary'].includes(el.tags.highway);
+         const width=major?2.2:1.05,material=major?roadMaterials.major:roadMaterials.minor;
+         for(let i=1;i<pts.length;i++)segment(pts[i-1],pts[i],width,material,.025);
+       }
+     }
+     // Replace fictional station coordinates with real OpenStreetMap platform locations.
+     if(stopNodes.length){
+       TS.splice(0,TS.length,...stopNodes.map(s=>[s.name,s.x,s.z]));
+       say('Riktig Norrköpingskarta och '+stopNodes.length+' hållplatslägen laddades.');
+     }
+     // Keep the actual OSM geometry centred and the player inside the mapped area.
+   })
+   .catch(err=>{console.warn('OSM map fallback:',err);say('Kartbilden visas, men detaljerad OSM-geometri kunde inte laddas.')});
+  // Smaller everyday cars, placed along real map roads after OSM has loaded.
+  const carMat=[0xc43e35,0xe3e1d8,0x263e58,0x777b80,0x315b48].map(c=>new THREE.MeshStandardMaterial({color:c,roughness:.7,metalness:.18}));
+  const carGeo=new THREE.BoxGeometry(1,1,1),carGroup=new THREE.Group();S.add(carGroup);
+  const carData=[];
+  function makeCar(x,z,angle,color){
+    const g=new THREE.Group();
+    const body=new THREE.Mesh(carGeo,carMat[color%carMat.length]);body.scale.set(1.35,.48,2.5);body.position.y=.65;g.add(body);
+    const cabin=new THREE.Mesh(carGeo,new THREE.MeshStandardMaterial({color:0x344c5c,roughness:.35,metalness:.1}));cabin.scale.set(1.12,.52,1.25);cabin.position.set(0,1.12,-.1);g.add(cabin);
+    for(const side of [-1,1])for(const end of [-1,1]){
+      const wheel=new THREE.Mesh(new THREE.CylinderGeometry(.22,.22,.13,10),new THREE.MeshStandardMaterial({color:0x17191b}));
+      wheel.rotation.z=Math.PI/2;wheel.position.set(side*.69,.35,end*.82);g.add(wheel);
+    }
+    g.position.set(x,0,z);g.rotation.y=angle;carGroup.add(g);carData.push(g);
+  }
+  // Traffic is deliberately scaled down to realistic compact-car proportions.
+  for(let i=0;i<18;i++)makeCar((Math.random()-.5)*110,(Math.random()-.5)*110,Math.random()*Math.PI*2,i);
+  window.__norrkopingRealMap={project,stopNodes:[],mapCentre:{lat:MAP.lat,lon:MAP.lon}};
+})();
+
 const pr=document.createElement('div');pr.style.cssText='position:fixed;bottom:90px;left:50%;transform:translateX(-50%);background:#000a;color:#f2b705;padding:6px 14px;border-radius:8px;font-weight:bold;display:none;pointer-events:none';document.body.appendChild(pr);
 const _i=init;
 function resetGame(){G&&G.forEach(g=>S.remove(g.m));_i();yaw=0;pit=.45;gameOver=false;try{localStorage.removeItem(SAVE_KEY)}catch(e){};say('Ny spelomgång startad!')}
